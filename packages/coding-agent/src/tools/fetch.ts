@@ -28,6 +28,7 @@ import { type BinaryFetchResult, convertWithMarkit, fetchBinary } from "../web/s
 import { findCredential } from "../web/search/providers/utils";
 import { applyListLimit } from "@oh-my-pi/pi-tui/tools/list-limit";
 import { parseTailCount } from "./path-utils";
+import { resolveArtifactSpillThreshold } from "./output-meta";
 import { type LineRange, parseLineRanges } from "@oh-my-pi/pi-tui/tools/line-ranges";
 import { isReadableUrlPath } from "@oh-my-pi/pi-tui/tools/read";
 import type { ParsedSelector } from "./read-selector";
@@ -1802,14 +1803,15 @@ export async function executeReadUrl(
 	signal?: AbortSignal,
 ): Promise<AgentToolResult<ReadUrlToolDetails>> {
 	let entry = await fetchReadUrl(session, params, signal);
+	const maxBytes = Math.min(DEFAULT_MAX_BYTES, resolveArtifactSpillThreshold(session.settings));
 	let truncation = truncateHead(entry.output, {
-		maxBytes: DEFAULT_MAX_BYTES,
+		maxBytes,
 		maxLines: FETCH_DEFAULT_MAX_LINES,
 	});
 	if (truncation.firstLineExceedsLimit) {
 		// `truncateHead` keeps whole lines only, so a minified page's first line left the body empty.
 		// Show that line's head instead, as file reads do; the budget's bytes all lie inside it.
-		const preview = truncateHeadBytes(entry.output, DEFAULT_MAX_BYTES);
+		const preview = truncateHeadBytes(entry.output, maxBytes);
 		const newline = entry.output.indexOf("\n");
 		truncation = {
 			...truncation,
