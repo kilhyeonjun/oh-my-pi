@@ -36,6 +36,7 @@ import { findCredential } from "../web/search/providers/utils";
 import { xaiModelChain } from "../web/search/providers/xai";
 import { parseXUrl } from "../web/x";
 import { applyListLimit } from "./list-limit";
+import { resolveArtifactSpillThreshold } from "./output-meta";
 import { parseTailCount } from "./path-utils";
 import { parseLineRanges } from "./line-ranges";
 import { isReadableUrlPath } from "./details/read";
@@ -644,11 +645,12 @@ export async function executeReadUrl(
 	signal?: AbortSignal,
 ): Promise<AgentToolResult<ReadUrlToolDetails>> {
 	const entry = await fetchReadUrl(session, params, signal);
-	let truncation = truncateHead(entry.output, { maxBytes: DEFAULT_MAX_BYTES, maxLines: FETCH_DEFAULT_MAX_LINES });
+	const maxBytes = Math.min(DEFAULT_MAX_BYTES, resolveArtifactSpillThreshold(session.settings));
+	let truncation = truncateHead(entry.output, { maxBytes, maxLines: FETCH_DEFAULT_MAX_LINES });
 	if (truncation.firstLineExceedsLimit) {
 		// `truncateHead` keeps whole lines only, so a minified page's first line left the body empty.
 		// Show that line's head instead, as file reads do; the budget's bytes all lie inside it.
-		const preview = truncateHeadBytes(entry.output, DEFAULT_MAX_BYTES);
+		const preview = truncateHeadBytes(entry.output, maxBytes);
 		const newline = entry.output.indexOf("\n");
 		truncation = {
 			...truncation,

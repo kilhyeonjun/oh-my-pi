@@ -242,6 +242,59 @@ describe("read URL beyond the inline preview (regression: tail past 500,000 char
 		});
 	});
 
+	it.each([[20], [75]])("uses the configured %s KiB budget for whole-line URL previews", async threshold => {
+		const lines = Array.from({ length: 160 }, (_, i) => String(i + 1).padEnd(511, "x"));
+		const body = lines.join("\n");
+		const { session, read } = stubbed(body, "text/plain");
+		session.settings = Settings.isolated({ "fetch.enabled": true, "tools.artifactSpillThreshold": threshold });
+
+		const { text, details } = await read("https://example.com/budget.txt:raw");
+		const budget = Math.min(DEFAULT_MAX_BYTES, threshold * 1024);
+		const truncation = details?.meta?.truncation;
+
+		const shownLines = budget / 512;
+		expect(text).toBe(lines.slice(0, shownLines).join("\n"));
+		expect(truncation?.outputBytes).toBe(Buffer.byteLength(text));
+		expect(truncation?.shownRange).toEqual({ start: 1, end: budget / 512 });
+		const artifactId = truncation?.artifactId;
+		expect(artifactId).toBeDefined();
+		const artifact = fs.readdirSync(path.join(testDir, "session")).find(file => file.startsWith(`${artifactId}.`));
+		expect(fs.readFileSync(path.join(testDir, "session", artifact ?? ""), "utf8")).toBe(body);
+
+		const next = await read(`https://example.com/budget.txt:raw:${shownLines + 1}-`);
+		expect(next.text.split("\n", 1)[0]).toBe(lines[shownLines]);
+	});
+
+	it.each([[-1], [0], [1]])("preserves exact threshold boundaries (%s bytes)", async delta => {
+		const body = "x".repeat(20 * 1024 + delta);
+		const { session, read } = stubbed(body, "text/plain");
+		session.settings = Settings.isolated({ "fetch.enabled": true, "tools.artifactSpillThreshold": 20 });
+
+		const { text, details } = await read("https://example.com/boundary.txt:raw");
+
+		expect(text).toBe(body.slice(0, 20 * 1024));
+		expect(Boolean(details?.meta?.truncation?.artifactId)).toBe(delta > 0);
+	});
+
+	it("keeps UTF-8 intact in a first line exceeding the configured byte budget", async () => {
+		const threshold = 20;
+		const firstLine = `a${"🙂".repeat(20_000)}`;
+		const body = `${firstLine}\nTAIL`;
+		const { session, read } = stubbed(body, "text/plain");
+		session.settings = Settings.isolated({ "fetch.enabled": true, "tools.artifactSpillThreshold": threshold });
+
+		const { text, details } = await read("https://example.com/unicode.txt:raw");
+		const truncation = details?.meta?.truncation;
+
+		expect(text).toBe(`a${"🙂".repeat(Math.floor((threshold * 1024 - 1) / 4))}`);
+		expect(truncation?.outputBytes).toBe(threshold * 1024 - 3);
+		expect(truncation?.totalBytes).toBe(Buffer.byteLength(firstLine));
+		expect(truncation?.partialLine).toBe(true);
+		const artifactId = truncation?.artifactId;
+		const artifact = fs.readdirSync(path.join(testDir, "session")).find(file => file.startsWith(`${artifactId}.`));
+		expect(fs.readFileSync(path.join(testDir, "session", artifact ?? ""), "utf8")).toBe(body);
+	});
+
 	it.each([
 		{
 			name: "a cut markdown alternate of a complete HTML page",
