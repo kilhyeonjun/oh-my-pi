@@ -4,6 +4,7 @@ import * as path from "node:path";
 import type { ServiceTierByFamily } from "@oh-my-pi/pi-ai";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import {
+	applySubagentServiceTierOverride,
 	resolveAgentServiceTierOverride,
 	validateAgentServiceTierOverrides,
 } from "@oh-my-pi/pi-coding-agent/config/service-tier";
@@ -30,6 +31,19 @@ function requiredBundledModel(provider: "openai-codex" | "anthropic" | "google",
 const openAIModel = requiredBundledModel("openai-codex", "gpt-5.6-sol");
 const anthropicModel = requiredBundledModel("anthropic", "claude-sonnet-4-5");
 const googleModel = requiredBundledModel("google", "gemini-2.5-flash");
+
+describe("applySubagentServiceTierOverride", () => {
+	it("sets supported tiers, explicitly clears tiers, and preserves absent or unsupported entries", () => {
+		const base = { openai: "priority", anthropic: "priority", google: "flex" } as const;
+		const override = { openai: "ultrafast", anthropic: "none", google: "ultrafast" } as const;
+		expect(applySubagentServiceTierOverride(base, override)).toEqual({ openai: "ultrafast", google: "flex" });
+		expect(base).toEqual({ openai: "priority", anthropic: "priority", google: "flex" });
+		expect(override).toEqual({ openai: "ultrafast", anthropic: "none", google: "ultrafast" });
+		const unchanged = applySubagentServiceTierOverride(base, {});
+		expect(unchanged).toEqual(base);
+		expect(unchanged).not.toBe(base);
+	});
+});
 
 // Locks the back-compat migration of the legacy single `serviceTier` enum (with
 // scoped `openai-only`/`claude-only` sentinels) plus `serviceTierSubagent`/

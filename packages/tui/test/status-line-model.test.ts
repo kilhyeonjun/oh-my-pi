@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { SegmentContext } from "../src/status-line/segments";
-import { renderSegment } from "../src/status-line/segments";
+import { describeSegment, renderSegment } from "../src/status-line/segments";
 import { initTheme, theme } from "../src/theme";
 
 beforeAll(async () => {
@@ -171,5 +171,38 @@ describe("status line model segment compact thinking level", () => {
 		const rendered = renderSegment("model", createThinkingContext(true));
 		expect(Bun.stripANSI(rendered.content)).toBe(`${glyph} Test Model`);
 		expect(Bun.stripANSI(rendered.content)).not.toContain(theme.sep.dot);
+	});
+});
+
+describe("status line model segment subagent Fast override", () => {
+	it.each(["on", "ultra", "off", undefined] as const)("renders and describes %s", label => {
+		const ctx = createModelContext(false);
+		ctx.session.getSubagentFastLabel = () => label;
+		const fast = theme.icon.fast || "fast";
+		const ultra = theme.icon.fast ? `${theme.icon.fast}ultra` : "fast ultra";
+		const suffix = label ? `${theme.sep.dot}sub ${{ on: fast, ultra, off: "off" }[label]}` : "";
+		const modelPrefix = theme.icon.model ? `${theme.icon.model} ` : "";
+
+		expect(Bun.stripANSI(renderSegment("model", ctx).content)).toBe(`${modelPrefix}Test Model${suffix}`);
+		expect(describeSegment("model", ctx)?.spans).toEqual([
+			{ t: "Test Model", s: "statusLineModel" },
+			...(suffix ? [{ t: suffix, s: "statusLineModel" }] : []),
+		]);
+	});
+
+	it.each([
+		["on", "fast"],
+		["ultra", "fast ultra"],
+	] as const)("uses text for %s without a Fast icon", (label, mode) => {
+		const ctx = createModelContext(false);
+		ctx.session.getSubagentFastLabel = () => label;
+		Object.defineProperty(theme, "icon", { configurable: true, value: { ...theme.icon, fast: "" } });
+		try {
+			const suffix = `${theme.sep.dot}sub ${mode}`;
+			expect(Bun.stripANSI(renderSegment("model", ctx).content)).toEndWith(suffix);
+			expect(describeSegment("model", ctx)?.spans.at(-1)).toEqual({ t: suffix, s: "statusLineModel" });
+		} finally {
+			Reflect.deleteProperty(theme, "icon");
+		}
 	});
 });

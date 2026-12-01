@@ -356,6 +356,14 @@ function modelAdvisorBadge(ctx: SegmentContext): { icon: string; color: ThemeCol
 	return icon ? { icon, color } : undefined;
 }
 
+function subagentFastSuffix(session: StatusLineSession): string {
+	const label = session.getSubagentFastLabel?.();
+	if (!label) return "";
+	const fast = theme.icon.fast;
+	const mode = label === "off" ? "off" : label === "ultra" ? (fast ? `${fast}ultra` : "fast ultra") : fast || "fast";
+	return `${theme.sep.dot}sub ${mode}`;
+}
+
 const modelSegment: StatusLineSegment = {
 	id: "model",
 	render(ctx) {
@@ -379,6 +387,7 @@ const modelSegment: StatusLineSegment = {
 		if (!compact && thinkingDisplay) {
 			tail += `${theme.sep.dot}${thinkingDisplay}`;
 		}
+		tail += subagentFastSuffix(ctx.session);
 
 		// `statusLineModel` is aliased to `accent` in many themes, so the badge
 		// uses status colors to stay visibly distinct from the model name color.
@@ -406,6 +415,8 @@ const modelSegment: StatusLineSegment = {
 		if (ctx.session.isFastModeActive() && theme.icon.fast) spans.push(span(` ${theme.icon.fast}`, token));
 		const level = ctx.options.model?.showThinkingLevel === false ? undefined : thinkingLevelWord(ctx.session);
 		if (level !== undefined) spans.push(span(" · ", "dim"), span(level, thinkingLevelToken(level)));
+		const subagentFast = subagentFastSuffix(ctx.session);
+		if (subagentFast) spans.push(span(subagentFast, token));
 		const slowModeLabel = ctx.session.getAnthropicSlowModeLabel?.();
 		if (slowModeLabel) spans.push(span(`${theme.sep.dot}${slowModeLabel}`, "warning"));
 		return segView(spans, "model", slowModeLabel ? "warning" : undefined);

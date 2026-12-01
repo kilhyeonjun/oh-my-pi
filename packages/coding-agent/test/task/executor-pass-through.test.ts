@@ -630,6 +630,62 @@ describe("runSubprocess per-agent service-tier overrides", () => {
 		return resolve(model);
 	}
 
+	it.each([
+		{
+			label: "enables Ultrafast on a child of an Opus session with no tiers",
+			parentModel: "anthropic/claude-opus-4-6",
+			parentTiers: {},
+			override: { openai: "ultrafast" },
+			exactOverride: undefined,
+			expectedTier: "ultrafast",
+			expectedOverlay: "ultrafast",
+		},
+		{
+			label: "explicitly clears inherited OpenAI priority",
+			parentModel: "openai-codex/gpt-5.6-sol",
+			parentTiers: { openai: "priority" },
+			override: { openai: "none" },
+			exactOverride: undefined,
+			expectedTier: undefined,
+			expectedOverlay: "none",
+		},
+		{
+			label: "keeps the exact-agent override ahead of the session override",
+			parentModel: "openai-codex/gpt-5.6-sol",
+			parentTiers: { openai: "priority" },
+			override: { openai: "none" },
+			exactOverride: "scale",
+			expectedTier: "scale",
+			expectedOverlay: "priority",
+		},
+	] as const)(
+		"$label",
+		async ({ parentModel, parentTiers, override, exactOverride, expectedTier, expectedOverlay }) => {
+			const model = getBundledModel("openai-codex", "gpt-5.6-sol");
+			if (!model) throw new Error("Expected gpt-5.6-sol model to exist");
+			const session = yieldEmittingSession();
+			const spy = vi.spyOn(sdkModule, "createAgentSession").mockResolvedValue(createSessionResult(session));
+
+			const result = await runSubprocess({
+				...baseOptions,
+				agent: { ...baseAgent, name: "scout", model: [`${model.provider}/${model.id}`] },
+				id: "subagent-session-service-tier",
+				settings: Settings.isolated({ "tier.subagent": "inherit" }),
+				modelRegistry: createModelRegistry(model),
+				parentActiveModelPattern: parentModel,
+				parentServiceTier: parentTiers,
+				subagentServiceTierOverride: override,
+				serviceTierOverride: exactOverride,
+			});
+
+			expect(result.exitCode).toBe(0);
+			const sessionOptions = spy.mock.calls[0]?.[0];
+			expect(childTiers(sessionOptions)).toEqual(expectedTier === undefined ? {} : { openai: expectedTier });
+			if (!sessionOptions?.settings) throw new Error("Expected createAgentSession to receive settings");
+			expect(cfgTierOpenai.get(sessionOptions.settings)).toBe(expectedOverlay);
+		},
+	);
+
 	it("applies the dispatch-resolved override to the effective model selected by task policy", async () => {
 		const effectiveModel = getBundledModel("openai-codex", "gpt-5.6-sol");
 		const definitionModel = getBundledModel("anthropic", "claude-sonnet-4-5");

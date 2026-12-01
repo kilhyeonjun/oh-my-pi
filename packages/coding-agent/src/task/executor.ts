@@ -51,11 +51,13 @@ import {
 } from "../config/model-resolver";
 import type { PromptTemplate } from "../config/prompt-templates";
 import {
+	applySubagentServiceTierOverride,
 	buildServiceTierByFamily,
 	isServiceTierForFamily,
 	resolveAgentServiceTierOverride,
 	resolveSubagentServiceTier,
 	type ServiceTierInheritSettingValue,
+	type SubagentServiceTierOverride,
 } from "../config/service-tier";
 import type { CompactionThresholdPair } from "../config/compaction-threshold";
 import { type OAuthAccountPools, validateAgentAccountPools } from "../config/account-pools";
@@ -618,6 +620,8 @@ export interface ExecutorOptions {
 	 * inherit falls back to the subagent's configured `tier.*` settings.
 	 */
 	parentServiceTier?: ServiceTierByFamily | null;
+	/** Session-only tier overrides for this spawn, below the exact-agent override in precedence. */
+	subagentServiceTierOverride?: Readonly<SubagentServiceTierOverride>;
 	/**
 	 * Exact-name `task.agentServiceTierOverrides` entry that task/eval dispatch
 	 * resolved for this agent, applied after model resolution. Spawns that keep
@@ -1260,13 +1264,17 @@ export function createSubagentSettings(
 	baseSettings: SubagentChainSettings,
 	overrides?: Readonly<Record<string, unknown>>,
 	inheritedServiceTier?: ServiceTierByFamily | null,
+	serviceTierOverride?: Readonly<SubagentServiceTierOverride>,
 ): Settings {
 	// Resolve the subagent's per-family tiers from `tier.subagent` ("inherit" =
 	// match the parent's live tiers when a live session supplied them, else the
 	// subagent's own configured tier.* settings). The result is stamped onto the
 	// overlay so createAgentSession's tier.* reads pick it up.
 	const inheritedTiers = inheritedSubagentServiceTiers(baseSettings, inheritedServiceTier);
-	const subagentTiers = resolveSubagentServiceTier(cfgTierSubagent.get(baseSettings), inheritedTiers);
+	const baseTiers = resolveSubagentServiceTier(cfgTierSubagent.get(baseSettings), inheritedTiers);
+	const subagentTiers = serviceTierOverride
+		? applySubagentServiceTierOverride(baseTiers, serviceTierOverride)
+		: baseTiers;
 	// A parent subagent's own per-agent threshold must not leak to its children: descendants
 	// of a subagent pin the root's thresholds. A root parent's children read them through live.
 	const inheritedRootThresholds = baseSettings[kRootCompactionThresholds];
@@ -4769,6 +4777,9 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 	const advisorRolePattern = advisorSelection?.model
 		? resolveAgentAdvisorRolePattern(advisorSelection.model, settings)
 		: undefined;
+	const serviceTierOverride = options.serviceTierOverride;
+	const subagentServiceTierOverride =
+		serviceTierOverride === undefined ? options.subagentServiceTierOverride : undefined;
 	const subagentSettings = createSubagentSettings(
 		settings,
 		{
@@ -4783,6 +4794,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 				: undefined),
 		},
 		options.parentServiceTier,
+		subagentServiceTierOverride,
 	);
 	const maxRecursionDepth = cfgTaskMaxRecursionDepth.get(settings);
 	const maxRuntimeMs = Math.max(0, Math.trunc(Number(options.maxRuntimeMs ?? cfgTaskMaxRuntimeMs.get(settings)) || 0));
@@ -5036,10 +5048,19 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
 			// including patterns only it can resolve — so a concrete tier lands on
 			// exactly that model's family, and persists the result (even empty) so
 			// hot and cold revival restore it instead of re-deriving `tier.subagent`.
-			const serviceTierOverride = options.serviceTierOverride;
+			// A session-level override also persists the resolved map on the child.
 			const resolveServiceTierByFamily =
 				serviceTierOverride === undefined
-					? undefined
+					? subagentServiceTierOverride && Object.keys(subagentServiceTierOverride).length > 0
+						? () =>
+								applySubagentServiceTierOverride(
+									resolveSubagentServiceTier(
+										cfgTierSubagent.get(settings),
+										inheritedSubagentServiceTiers(settings, options.parentServiceTier),
+									),
+									subagentServiceTierOverride,
+								)
+						: undefined
 					: (resolvedModel: Model | undefined) =>
 							resolveAgentServiceTierOverride(
 								serviceTierOverride,

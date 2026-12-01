@@ -380,6 +380,18 @@ describe("structured subagent primitive", () => {
 		}
 	});
 
+	it("snapshots the parent's per-family tier overrides into executor options", async () => {
+		mockDiscovery();
+		const parent = session();
+		parent.getSubagentServiceTierOverride = () => ({ openai: "ultrafast", google: "none" });
+		const run = vi.spyOn(executorModule, "runSubprocess").mockResolvedValue(result());
+
+		const settled = await runStructuredSubagent(request({ session: parent, retainArtifacts: true }));
+
+		expect(run.mock.calls[0]?.[0].subagentServiceTierOverride).toEqual({ openai: "ultrafast", google: "none" });
+		await fs.rm(settled.artifactsDir, { recursive: true, force: true });
+	});
+
 	it("forwards parent-authorized model agents to nested subagent sessions", async () => {
 		mockDiscovery();
 		const inheritedAgent: AgentDefinition = { ...AGENT, name: "m1", model: ["b/y"] };

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `/fast subagent` to set per-provider Fast or Ultrafast tiers for newly spawned subagents without changing the main agent's tier. The model status line shows the active subagent override separately.
+
 ## [19.1.1] - 2026-11-23
 
 ### Breaking Changes
