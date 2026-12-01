@@ -152,7 +152,12 @@ import {
 	withUpstreamPinOf,
 } from "../config/model-resolver";
 import { expandPromptTemplate, type PromptTemplate } from "../config/prompt-templates";
-import { type FastServiceTier, isServiceTierForFamily, serviceTierSettingToTier } from "../config/service-tier";
+import {
+	type FastServiceTier,
+	isServiceTierForFamily,
+	serviceTierSettingToTier,
+	type SubagentServiceTierOverride,
+} from "../config/service-tier";
 import { combine, type SettingsScope } from "../config/registry";
 import { type Settings, withActiveSettings } from "../config/settings";
 import { RawSseDebugBuffer } from "../debug/raw-sse-buffer";
@@ -8123,6 +8128,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#models.serviceTierByFamily;
 	}
 
+	/** Session-only service-tier overrides for future subagent spawns. */
+	get subagentServiceTierOverride(): Readonly<SubagentServiceTierOverride> | undefined {
+		return this.#models.subagentServiceTierOverride;
+	}
+
 	/** Whether agent is currently streaming a response */
 	get isStreaming(): boolean {
 		return this.agent.state.isStreaming || this.#promptInFlightCount > 0;
@@ -13775,6 +13785,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#models.configuredFastTier(model);
 	}
 
+	/** Reports the strongest Fast override for newly spawned subagents. */
+	getSubagentFastLabel(): "ultra" | "on" | "off" | undefined {
+		const override = this.subagentServiceTierOverride;
+		if (!override) return undefined;
+		const { openai, anthropic, google } = override;
+		if (openai === "ultrafast") return "ultra";
+		if (openai === "priority" || anthropic === "priority" || google === "priority") return "on";
+		if ((openai && openai !== "none") || (anthropic && anthropic !== "none") || (google && google !== "none")) {
+			return undefined;
+		}
+		if (openai === "none" || anthropic === "none" || google === "none") return "off";
+		return undefined;
+	}
+
 	/** Effective wire service tier for a request to `model` under the live per-family tiers. */
 	effectiveServiceTier(model: Model): ServiceTier | undefined {
 		return this.#models.effectiveServiceTier(model);
@@ -13845,6 +13869,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Sets or clears one model family's live service tier. */
 	setServiceTierFamily(family: ServiceTierFamily, tier: ServiceTier | undefined): void {
 		this.#models.setServiceTierFamily(family, tier);
+	}
+
+	/** Sets or resets one family's tier override for future subagent spawns. */
+	setSubagentServiceTierFamily(
+		family: keyof SubagentServiceTierOverride,
+		value: ServiceTier | "none" | undefined,
+	): void {
+		this.#models.setSubagentServiceTierFamily(family, value);
 	}
 
 	/** Enables or disables priority service for the active model family. */

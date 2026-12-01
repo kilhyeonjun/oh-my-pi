@@ -801,7 +801,7 @@ export const cfgTierSubagent = register({
 		group: "Sampling",
 		label: "Service Tier — Subagent",
 		description:
-			"Service Tier for spawned task/eval subagents. Inherit = match the main agent's live per-family tiers (tracks /fast); pick a value to apply it to whichever family the subagent's model belongs to.",
+			"Service Tier for spawned task/eval subagents. Inherit = match the main agent's live per-family tiers (tracks /fast); pick a value to apply it to whichever family the subagent's model belongs to. /fast subagent overrides this default for the session, but exact-name agent overrides take precedence.",
 		options: SERVICE_TIER_INHERIT_OPTIONS,
 	},
 });

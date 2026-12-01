@@ -31,7 +31,7 @@ import {
 	resolveModelOverride,
 	resolveModelRoleValue,
 } from "../config/model-resolver";
-import type { FastServiceTier } from "../config/service-tier";
+import { type FastServiceTier, isServiceTierForFamily, type SubagentServiceTierOverride } from "../config/service-tier";
 import type { Settings } from "../config/settings";
 import { containsMagicKeyword } from "./magic-keywords";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
@@ -159,6 +159,9 @@ export class ModelControls {
 	#serviceTierByFamily: ServiceTierByFamily;
 	/** Families whose latest turn ran without its tier because the serving account does not offer it. */
 	#withheldTierFamilies = new Set<ServiceTierFamily>();
+	#subagentServiceTierOverride:
+		| { sessionId: string; sessionFile: string | undefined; tiers: SubagentServiceTierOverride }
+		| undefined;
 
 	constructor(
 		host: ModelControlsHost,
@@ -240,6 +243,17 @@ export class ModelControls {
 	/** Live per-provider-family service-tier selection. */
 	get serviceTierByFamily(): ServiceTierByFamily {
 		return this.#serviceTierByFamily;
+	}
+
+	/** Session-only overrides for new subagents, independent of the main model's tiers. */
+	get subagentServiceTierOverride(): Readonly<SubagentServiceTierOverride> | undefined {
+		const override = this.#subagentServiceTierOverride;
+		// Returning to the stored transcript (including on rollback) makes its overrides visible again.
+		const { sessionManager } = this.#host;
+		return override?.sessionId === sessionManager.getSessionId() &&
+			override.sessionFile === sessionManager.getSessionFile()
+			? override.tiers
+			: undefined;
 	}
 
 	/** Restores thinking state from a transcript without persisting a new entry. */
@@ -952,6 +966,27 @@ export class ModelControls {
 		if (tier) next[family] = tier;
 		else delete next[family];
 		this.#applyServiceTierByFamily(next);
+	}
+
+	/** Override one family's tier for new subagents, or reset it to the configured default. */
+	setSubagentServiceTierFamily(
+		family: keyof SubagentServiceTierOverride,
+		value: ServiceTier | "none" | undefined,
+	): void {
+		const current = this.subagentServiceTierOverride;
+		if (current?.[family] === value) return;
+		if (value !== undefined && value !== "none" && !isServiceTierForFamily(family, value)) return;
+		const next = { ...current };
+		if (value === undefined) delete next[family];
+		else next[family] = value;
+		this.#subagentServiceTierOverride =
+			Object.keys(next).length > 0
+				? {
+						sessionId: this.#host.sessionManager.getSessionId(),
+						sessionFile: this.#host.sessionManager.getSessionFile(),
+						tiers: next,
+					}
+				: undefined;
 	}
 
 	/** Replace the whole per-family tier map; persists + re-arms Anthropic fast mode. */

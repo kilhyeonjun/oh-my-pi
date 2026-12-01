@@ -225,6 +225,19 @@ function modelSeg(input: SegInput): SegView {
 	if (!compact && thinking.length > 0) pieces.push({ icon: "sep.dot", s: look, space: "none" }, ...thinking);
 	const level = showLevel ? thinkingWord(facts) : undefined;
 	if (level !== undefined) spans.push(span(" · ", "dim"), span(level, thinkingToken(level)));
+	if (facts.subagentFastLabel) {
+		const fast = input.symbols.icon("fast");
+		const mode =
+			facts.subagentFastLabel === "off"
+				? "off"
+				: facts.subagentFastLabel === "ultra"
+					? fast
+						? `${fast}ultra`
+						: "fast ultra"
+					: fast || "fast";
+		pieces.push({ icon: "sep.dot", s: look, space: "none" }, { t: `sub ${mode}`, s: look });
+		spans.push(span(`${glyph(input, "sep.dot")}sub ${mode}`, native));
+	}
 	if (facts.slowModeLabel) {
 		pieces.push({ icon: "sep.dot", s: "warning", space: "none" }, { t: facts.slowModeLabel, s: "warning" });
 		spans.push(span(`${glyph(input, "sep.dot")}${facts.slowModeLabel}`, "warning"));

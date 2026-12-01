@@ -21,6 +21,7 @@ import {
 	modelPresetSavedMessage,
 	saveModelPreset,
 } from "../config/model-presets";
+import { isServiceTierFamily, type SubagentServiceTierOverride } from "../config/service-tier";
 import { describeLoopCondition } from "../modes/loop-condition";
 import { describeLoopLimitRuntime } from "../modes/loop-limit";
 import type { InteractiveModeContext } from "../modes/types";
@@ -35,7 +36,7 @@ import { handleSecurityCommand } from "./helpers/security";
 import { replyHandlers, subcommands, thenClear, toggleTarget } from "./helpers/spec-handlers";
 import type { SlashCommandResult, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
 import { cfgComputerEnabled, cfgRatchetEnabled } from "../tools/settings";
-import { cfgPrewalkFrom, cfgPrewalkInto, cfgSkillful } from "../session/settings";
+import { cfgPrewalkFrom, cfgPrewalkInto, cfgSkillful, cfgTierSubagent } from "../session/settings";
 import { formatSlowModeResetClock } from "../session/anthropic-slow-mode";
 import { cfgExtendedContext } from "../session/context-settings";
 import { cfgGoalEnabled } from "../goals/settings";
@@ -94,6 +95,53 @@ async function changeModel(
 	}
 }
 
+const SUBAGENT_FAST_USAGE =
+	"/fast subagent <openai|anthropic|google> <on|ultra|off|reset|status> | /fast subagent status";
+
+function formatSubagentFastStatus(session: AgentSession, family?: keyof SubagentServiceTierOverride): string {
+	const override = session.subagentServiceTierOverride;
+	const setting = cfgTierSubagent.get(session.settings);
+	const families = family === undefined ? (["openai", "anthropic", "google"] as const) : [family];
+	const statuses = families.map(family => {
+		const tier = override?.[family];
+		if (tier === undefined) return `${family}: default (${setting})`;
+		const label = tier === "ultrafast" ? "ultra" : tier === "priority" ? "on" : tier === "none" ? "off" : tier;
+		return `${family}: override: ${label}`;
+	});
+	return `Subagent fast mode: ${statuses.join(", ")}. Ultrafast is sent only for supported models.`;
+}
+
+function runSubagentFastCommand(args: string[], session: AgentSession): string | undefined {
+	const [family, action] = args;
+	if (args.length === 1 && family === "status") return formatSubagentFastStatus(session);
+	if (args.length !== 2 || !isServiceTierFamily(family) || family === "devin") return undefined;
+	if (action === "status") return formatSubagentFastStatus(session, family);
+	if (
+		session.isSessionTransitioning &&
+		(action === "on" || action === "ultra" || action === "off" || action === "reset")
+	) {
+		return "Session switch in progress; run /fast subagent again after it finishes.";
+	}
+	switch (action) {
+		case "on":
+			session.setSubagentServiceTierFamily(family, "priority");
+			break;
+		case "ultra":
+			if (family !== "openai") return "Subagent Ultrafast is only available for OpenAI.";
+			session.setSubagentServiceTierFamily(family, "ultrafast");
+			break;
+		case "off":
+			session.setSubagentServiceTierFamily(family, "none");
+			break;
+		case "reset":
+			session.setSubagentServiceTierFamily(family, undefined);
+			break;
+		default:
+			return undefined;
+	}
+	return `Subagent fast mode override for ${family}: ${action}. Applies only to newly spawned subagents.`;
+}
+
 function modelAutocompleteDescription(runtime: TuiSlashCommandRuntime): string {
 	const model = runtime.ctx.viewSession.model;
 	return model ? `Model: ${model.provider}/${model.id}` : "Model: none selected";
@@ -113,13 +161,38 @@ function draftModeHandler(
 
 /** Fast and Ultrafast toggle their own tier; the legacy `/fast ultra` always enables Ultrafast. */
 function speedToggle(name: "fast" | "ultrafast", description: string): SlashCommandSpec {
+	const usageText =
+		name === "fast"
+			? `Usage: /fast [on|ultra|off|status] | ${SUBAGENT_FAST_USAGE}`
+			: "Usage: /ultrafast [on|off]\nCheck status with /session info.";
 	return {
 		name,
 		icon: name === "ultrafast" ? "rocket" : "fast",
 		description,
+		...(name === "fast"
+			? {
+					acpInputHint: "[on|ultra|off|status|subagent <family> <on|ultra|off|reset|status>]",
+					subcommands: subcommands({
+						on: "Enable Fast",
+						ultra: "Enable Ultrafast",
+						off: "Disable Fast",
+						status: "Show Fast mode status",
+						subagent: ["Set or show per-provider tiers for new subagents", SUBAGENT_FAST_USAGE],
+					}),
+				}
+			: {}),
 		allowArgs: true,
-		...replyHandlers(`Usage: /${name} [on|off]\nCheck status with /session info.`, (args, session) => {
-			const arg = args.toLowerCase();
+		...replyHandlers(usageText, (args, session) => {
+			const arg = args.trim().toLowerCase();
+			if (name === "fast") {
+				const [scope, ...subArgs] = arg.split(/\s+/);
+				if (scope === "subagent") return runSubagentFastCommand(subArgs, session);
+				if (arg === "status") {
+					const label = session.isUltrafastModeEnabled() ? "ultra" : session.isFastModeEnabled() ? "on" : "off";
+					const status = `Fast mode is ${label}.`;
+					return session.subagentServiceTierOverride ? `${status} ${formatSubagentFastStatus(session)}` : status;
+				}
+			}
 			const legacyUltra = name === "fast" && arg === "ultra";
 			const ultra = name === "ultrafast" || legacyUltra;
 			const label = ultra ? "Ultrafast" : "Fast";

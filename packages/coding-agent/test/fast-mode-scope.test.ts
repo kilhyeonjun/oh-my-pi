@@ -10,6 +10,9 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
+import { BUILTIN_MODE_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-modes";
+import { parseSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/parse";
+import type { SlashCommandRuntime, TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { withOfficialAnthropicEndpoint } from "./helpers/anthropic-endpoint";
 
@@ -88,6 +91,108 @@ describe("/fast targets the current model's service-tier family", () => {
 		api: "openai-responses",
 		provider: "custom-relay",
 		baseUrl: "https://relay.example/v1",
+	});
+
+	it("sets, reports, and resets subagent overrides without changing or persisting the main tiers", async () => {
+		const session = createSession(claude);
+		session.setFastMode(true);
+		const entries = session.sessionManager.getEntries();
+		const fast = async (args: string, failed = false) => {
+			const output: string[] = [];
+			const runtime = {
+				session,
+				settings: session.settings,
+				output: (text: string) => {
+					output.push(text);
+				},
+			} as unknown as SlashCommandRuntime;
+			expect(await executeAcpBuiltinSlashCommand(`/fast ${args}`, runtime)).toEqual(
+				failed ? { consumed: true, failed: true } : { consumed: true },
+			);
+			return output.join("\n");
+		};
+
+		expect(await fast("SuBaGeNt   OPENAI\t Ultra")).toContain("Applies only to newly spawned subagents.");
+		expect(await fast("subagent anthropic on")).toContain("anthropic: on");
+		const spawnSnapshot = session.subagentServiceTierOverride;
+		expect(await fast("subagent anthropic ultra")).toContain("only available for OpenAI");
+		expect(session.subagentServiceTierOverride).toBe(spawnSnapshot);
+		expect(await fast("subagent anthropic off")).toContain("anthropic: off");
+		expect(spawnSnapshot).toEqual({ openai: "ultrafast", anthropic: "priority" });
+		expect(session.subagentServiceTierOverride).toEqual({ openai: "ultrafast", anthropic: "none" });
+
+		const summary = await fast("subagent status");
+		expect(summary).toContain("openai: override: ultra");
+		expect(summary).toContain("anthropic: override: off");
+		expect(summary).toContain("google: default (inherit)");
+		expect(summary).toContain(". Ultrafast is sent only for supported models.");
+		expect(await fast("status")).toBe(`Fast mode is on. ${summary}`);
+		expect(await fast("subagent openai status")).not.toContain("anthropic");
+
+		const beforeTransition = session.subagentServiceTierOverride;
+		Object.defineProperty(session, "isSessionTransitioning", { configurable: true, value: true });
+		try {
+			for (const action of ["on", "ultra", "off", "reset"]) {
+				expect(await fast(`subagent openai ${action}`)).toBe(
+					"Session switch in progress; run /fast subagent again after it finishes.",
+				);
+				expect(session.subagentServiceTierOverride).toBe(beforeTransition);
+			}
+			expect(await fast("subagent status")).toBe(summary);
+			expect(await fast("subagent openai status")).toContain("openai: override: ultra");
+		} finally {
+			Reflect.deleteProperty(session, "isSessionTransitioning");
+		}
+
+		expect(await fast("subagent anthropic reset extra", true)).toContain("Usage:");
+		expect(session.subagentServiceTierOverride?.anthropic).toBe("none");
+		await fast("subagent anthropic reset");
+		expect(await fast("subagent anthropic status")).toContain("anthropic: default (inherit)");
+		await fast("subagent openai reset");
+		expect(session.subagentServiceTierOverride).toBeUndefined();
+		expect(await fast("status")).toBe("Fast mode is on.");
+		expect(session.serviceTierByFamily).toEqual({ anthropic: "priority" });
+		expect(session.sessionManager.getEntries()).toEqual(entries);
+	});
+
+	it("labels subagent overrides in descending order: ultra, on, off", async () => {
+		const session = createSession(claude);
+		expect(session.getSubagentFastLabel()).toBeUndefined();
+		session.setSubagentServiceTierFamily("openai", "flex");
+		expect(session.getSubagentFastLabel()).toBeUndefined();
+		session.setSubagentServiceTierFamily("anthropic", "none");
+		expect(session.getSubagentFastLabel()).toBeUndefined();
+		session.setSubagentServiceTierFamily("openai", undefined);
+		expect(session.getSubagentFastLabel()).toBe("off");
+		session.setSubagentServiceTierFamily("google", "priority");
+		expect(session.getSubagentFastLabel()).toBe("on");
+		session.setSubagentServiceTierFamily("openai", "ultrafast");
+		expect(session.getSubagentFastLabel()).toBe("ultra");
+		session.setSubagentServiceTierFamily("openai", undefined);
+		expect(session.getSubagentFastLabel()).toBe("on");
+	});
+
+	it("sets a subagent override through the TUI handler", async () => {
+		const session = createSession(claude);
+		const command = BUILTIN_MODE_SLASH_COMMANDS.find(spec => spec.name === "fast");
+		const invocation = parseSlashCommand("/fast subagent   google  on");
+		if (!command?.handleTui || !invocation) throw new Error("Expected the /fast TUI handler");
+		const replies: string[] = [];
+		const invalidated: Array<string | undefined> = [];
+		const runtime = {
+			draftDetached: true,
+			ctx: {
+				session,
+				settings: session.settings,
+				statusLine: { refresh: () => invalidated.push(session.getSubagentFastLabel()) },
+				showStatus: (message: string) => replies.push(message),
+			},
+		} as unknown as TuiSlashCommandRuntime;
+		await command.handleTui(invocation, runtime);
+		expect(replies[0]).toContain("google: on");
+		expect(invalidated).toEqual(["on"]);
+		expect(session.subagentServiceTierOverride).toEqual({ google: "priority" });
+		expect(session.serviceTierByFamily).toEqual({});
 	});
 
 	it.each([

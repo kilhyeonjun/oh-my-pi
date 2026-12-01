@@ -835,6 +835,7 @@ function buildExecutorOptions(
 		parentSessionKey: session.getAgentSession?.()?.instanceKey,
 		parentPromptCacheKey: session.getPromptCacheKey?.(),
 		parentServiceTier: session.getServiceTierByFamily ? (session.getServiceTierByFamily() ?? null) : undefined,
+		subagentServiceTierOverride: session.getSubagentServiceTierOverride?.(),
 	};
 }
 

@@ -107,6 +107,8 @@ export interface StatusFacts {
 	readonly autoResolvedLevel?: string;
 	/** The fast tier the active model can serve at, if any. */
 	readonly fastTier?: FastServiceTier;
+	/** The session's strongest explicit Fast override for new subagents. */
+	readonly subagentFastLabel?: "ultra" | "on" | "off";
 	/** Anthropic usage-limit stage label (wrap-up allowance, low priority). */
 	readonly slowModeLabel?: string;
 	readonly advisor?: StatusAdvisor;

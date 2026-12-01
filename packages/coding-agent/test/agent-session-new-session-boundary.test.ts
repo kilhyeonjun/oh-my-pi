@@ -142,6 +142,47 @@ describe("AgentSession.newSession boundary", () => {
 		expect(session.sessionId).toBe(sessionManager.getSessionId());
 	});
 
+	it("shows subagent tier overrides only for the transcript that set them", async () => {
+		const { session, sessionManager } = await createHarness();
+		await sessionManager.ensureOnDisk();
+		await sessionManager.flush();
+		const originalFile = sessionManager.getSessionFile();
+		if (!originalFile) throw new Error("Expected persisted original session");
+		session.setSubagentServiceTierFamily("openai", "ultrafast");
+
+		expect(await session.switchSession(originalFile)).toBe(true);
+		expect(session.subagentServiceTierOverride).toEqual({ openai: "ultrafast" });
+
+		const getSessionFile = spyOn(sessionManager, "getSessionFile").mockReturnValue(`${originalFile}.other.jsonl`);
+		try {
+			expect(session.subagentServiceTierOverride).toBeUndefined();
+		} finally {
+			getSessionFile.mockRestore();
+		}
+		expect(session.subagentServiceTierOverride).toEqual({ openai: "ultrafast" });
+
+		expect(await session.newSession()).toBe(true);
+		expect(session.subagentServiceTierOverride).toBeUndefined();
+		await sessionManager.ensureOnDisk();
+		await sessionManager.flush();
+		const otherFile = sessionManager.getSessionFile();
+		if (!otherFile) throw new Error("Expected persisted successor session");
+
+		expect(await session.switchSession(originalFile)).toBe(true);
+		expect(session.subagentServiceTierOverride).toEqual({ openai: "ultrafast" });
+
+		const observedDuringSwitch: Array<AgentSession["subagentServiceTierOverride"]> = [];
+		session.setSessionSwitchReconciler(async () => {
+			observedDuringSwitch.push(session.subagentServiceTierOverride);
+		});
+		expect(await session.switchSession(otherFile)).toBe(true);
+		expect(observedDuringSwitch).toEqual([undefined]);
+		expect(session.subagentServiceTierOverride).toBeUndefined();
+
+		expect(await session.switchSession(originalFile)).toBe(true);
+		expect(session.subagentServiceTierOverride).toEqual({ openai: "ultrafast" });
+	});
+
 	it("keeps the /delete successor lazy so quitting leaves no empty session", async () => {
 		const { session, sessionManager } = await createHarness();
 		await sessionManager.ensureOnDisk();

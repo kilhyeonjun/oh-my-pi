@@ -3,7 +3,7 @@
  * (default, minimal, compact, full, custom, no hooks, transparent) through
  * composer placements, extension statuses and live modes.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
 import { createRoot, jsx, signal } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
@@ -15,6 +15,7 @@ import type { StatusFacts, StatusPlacement } from "../../../src/ui/status/facts"
 import { createStatusLine, StatusLine } from "../../../src/ui/status/status-line";
 import "../../../src/ui/styles/status";
 import { ensureTheme } from "../../../src/ui/theme/service";
+import { effectiveStatusSettings, segmentView } from "../../../src/ui/status/segments";
 import type { StatusLineSettings } from "../../../src/modes/view-model/status-line/types";
 import { stagedSuite } from "./corpus-suite";
 import { corpusStatusFacts } from "./fixture";
@@ -91,6 +92,63 @@ test("compact automatic thinking distinguishes pending, low and high in the mode
 			}
 		} finally {
 			dispose();
+		}
+	});
+});
+
+describe("status line model segment subagent Fast override", () => {
+	test.each([
+		["on", false],
+		["ultra", false],
+		["off", false],
+		[undefined, false],
+		["on", true],
+		["ultra", true],
+	] as const)("renders %s independently of the main tier (text fallback: %s)", (label, textOnly) => {
+		const priorTheme = currentTheme();
+		const theme = loadThemeSync("dark", { symbolPreset: "unicode" });
+		const { symbols } = theme;
+		const env = staticEnvironment(theme);
+		const settings: StatusLineSettings = {
+			preset: "custom",
+			leftSegments: ["model"],
+			rightSegments: [],
+			sessionAccent: false,
+			segmentOptions: { model: { showThinkingLevel: false } },
+		};
+		const facts = { ...corpusStatusFacts(), subagentFastLabel: label };
+		const fast = textOnly ? "" : symbols.icon("fast");
+		const modes = { off: "off", on: fast || "fast", ultra: fast ? `${fast}ultra` : "fast ultra" };
+		const suffix = label ? `${symbols.symbol("sep.dot")}sub ${modes[label]}` : "";
+		const icon = symbols.icon.bind(symbols);
+		const spy = textOnly
+			? vi.spyOn(symbols, "icon").mockImplementation(name => (name === "fast" ? "" : icon(name)))
+			: undefined;
+		setCurrentTheme(theme);
+		try {
+			const model = segmentView("model", facts, effectiveStatusSettings(settings));
+			expect(model?.spans).toEqual([
+				{ t: "Opus", s: "statusLineModel" },
+				...(suffix ? [{ t: suffix, s: "statusLineModel" }] : []),
+			]);
+			createRoot(dispose => {
+				try {
+					const { preview } = createStatusLine({
+						settings: () => settings,
+						facts: () => facts,
+						placement: () => ({ bar: "full", gap: false, autocomplete: false }),
+					});
+					const prefix = symbols.icon("model");
+					expect(Bun.stripANSI(paintNode(env, preview(undefined), 64).rows[0] ?? "").trim()).toBe(
+						`${prefix ? `${prefix} ` : ""}Opus${suffix}`,
+					);
+				} finally {
+					dispose();
+				}
+			});
+		} finally {
+			spy?.mockRestore();
+			setCurrentTheme(priorTheme);
 		}
 	});
 });

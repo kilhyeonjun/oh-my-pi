@@ -337,10 +337,85 @@ describe("TanCommandController", () => {
 		tan.harness.getSessionId.mockReturnValue("other-session");
 		await tan.run();
 		const opts = tan.created()?.localProtocolOptions;
+		expect(tan.created()?.resolveServiceTierByFamily).toBeUndefined();
 		if (!opts) throw new Error("localProtocolOptions was not passed");
 		expect(resolveLocalRoot(opts)).toBe(path.join(tan.harness.parentArtifactsDir, "local"));
 		// Keyed off the session-manager id (not `session.sessionId`), matching the parent's local:// writes.
 		expect(opts.getSessionId?.()).toBe("parent-local-session");
+	});
+
+	it("uses the dispatch-time subagent overrides and parent live tiers for the fork", async () => {
+		const harness = createContext();
+		Object.assign(harness.ctx.session, {
+			serviceTierByFamily: { openai: "priority", anthropic: "priority", google: "flex" },
+			subagentServiceTierOverride: { openai: "ultrafast", anthropic: "none" },
+		});
+		vi.spyOn(SessionManager, "forkFrom").mockResolvedValue(harness.cloneManager);
+		const { clone } = createCloneStub({ lastAssistantText: "done" });
+		const create = vi.spyOn(sdkModule, "createAgentSession").mockResolvedValue({
+			session: clone,
+		} as unknown as CreateAgentSessionResult);
+
+		vi.spyOn(harness.ctx.sessionManager, "ensureOnDisk").mockImplementation(async () => {
+			await Promise.resolve();
+			Object.assign(harness.ctx.session, {
+				serviceTierByFamily: { google: "priority" },
+				subagentServiceTierOverride: undefined,
+			});
+		});
+		expect(await new TanCommandController(harness.ctx).start("write the release note")).toBe(true);
+		const run = harness.capturedRun;
+		if (!run) throw new Error("run function was not captured");
+		await run({ jobId: "job-123", signal: new AbortController().signal, reportProgress: async () => {} });
+
+		expect(create.mock.calls[0]?.[0]?.resolveServiceTierByFamily?.(harness.ctx.session.model)).toEqual({
+			openai: "ultrafast",
+			google: "flex",
+		});
+	});
+
+	it("waits for the transition before reading the parent file and tier snapshot", async () => {
+		const harness = createContext();
+		const transition = Promise.withResolvers<void>();
+		const waitForSessionTransition = vi.fn(() => transition.promise);
+		Object.assign(harness.ctx.session, {
+			isSessionTransitioning: true,
+			waitForSessionTransition,
+			serviceTierByFamily: { anthropic: "priority" },
+			subagentServiceTierOverride: { openai: "priority" },
+		});
+		const readFile = vi.spyOn(harness.ctx.sessionManager, "getSessionFile");
+		const fork = vi.spyOn(SessionManager, "forkFrom").mockResolvedValue(harness.cloneManager);
+		const { clone } = createCloneStub({ lastAssistantText: "done" });
+		const create = vi.spyOn(sdkModule, "createAgentSession").mockResolvedValue({
+			session: clone,
+		} as unknown as CreateAgentSessionResult);
+
+		const start = new TanCommandController(harness.ctx).start("write the release note");
+		expect(waitForSessionTransition).toHaveBeenCalledTimes(1);
+		expect(readFile).not.toHaveBeenCalled();
+		const targetFile = path.join(harness.tempDir.path(), "target.jsonl");
+		readFile.mockReturnValue(targetFile);
+		Object.assign(harness.ctx.session, {
+			isSessionTransitioning: false,
+			sessionId: "target-session",
+			serviceTierByFamily: { google: "flex" },
+			subagentServiceTierOverride: { openai: "ultrafast" },
+		});
+		transition.resolve();
+
+		expect(await start).toBe(true);
+		const run = harness.capturedRun;
+		if (!run) throw new Error("run function was not captured");
+		await run({ jobId: "job-123", signal: new AbortController().signal, reportProgress: async () => {} });
+
+		expect(fork.mock.calls[0]?.[0]).toBe(targetFile);
+		const options = create.mock.calls[0]?.[0];
+		expect(options?.providerSessionId).toStartWith("target-session:tan:");
+		expect(options?.resolveServiceTierByFamily?.(harness.ctx.session.model)).toEqual({
+			openai: "ultrafast",
+			google: "flex",
+		});
 	});
 
 	describe("while its run awaits descendant work", () => {

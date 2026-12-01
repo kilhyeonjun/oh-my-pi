@@ -70,6 +70,7 @@ let shortHostname: string | undefined;
 /** Session members the facts read beyond {@link AgentViewSession}; optional so collab replicas still draw. */
 interface StatusSessionExtras {
 	readonly isStreaming?: boolean;
+	getSubagentFastLabel?(): StatusFacts["subagentFastLabel"];
 	getPromptCacheStatus?(nowMs: number, nextTokens?: number): StatusFacts["promptCache"];
 	getAdvisorStatusOverview?(): {
 		configured: boolean;
@@ -638,6 +639,7 @@ export class SessionStatusLine implements StatusLineModel {
 					? "ultrafast"
 					: "priority"
 				: undefined;
+		const subagentFastLabel = session.getSubagentFastLabel?.();
 
 		return {
 			...(model ? { model: statusModel(model) } : {}),
@@ -647,6 +649,7 @@ export class SessionStatusLine implements StatusLineModel {
 				? { autoResolvedLevel: session.autoResolvedThinkingLevel() }
 				: {}),
 			...(fastTier ? { fastTier } : {}),
+			...(subagentFastLabel ? { subagentFastLabel } : {}),
 			...(advisorStatuses.length > 0
 				? {
 						advisor: {

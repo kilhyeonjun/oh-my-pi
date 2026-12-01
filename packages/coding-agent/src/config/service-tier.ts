@@ -33,6 +33,9 @@ export type ServiceTierAnthropicSettingValue = (typeof SERVICE_TIER_ANTHROPIC_VA
 export type ServiceTierGoogleSettingValue = (typeof SERVICE_TIER_GOOGLE_VALUES)[number];
 export type ServiceTierDevinSettingValue = (typeof SERVICE_TIER_DEVIN_VALUES)[number];
 
+/** Per-family overrides for new subagents; `"none"` explicitly omits the tier. */
+export type SubagentServiceTierOverride = Partial<Record<"openai" | "anthropic" | "google", ServiceTier | "none">>;
+
 /** Whether a runtime value is a supported OpenAI service-tier setting. */
 export function isServiceTierOpenAISettingValue(value: string): value is ServiceTierOpenAISettingValue {
 	return SERVICE_TIER_OPENAI_VALUES.some(tier => tier === value);
@@ -209,6 +212,20 @@ export function serviceTierForAllFamilies(tier: ServiceTier | undefined): Servic
 export function resolveSubagentServiceTier(setting: string, inherited: ServiceTierByFamily): ServiceTierByFamily {
 	if (setting === "inherit") return inherited;
 	return serviceTierForAllFamilies(serviceTierSettingToTier(setting));
+}
+
+/** Overlay the session's subagent tiers without changing the base or the override. */
+export function applySubagentServiceTierOverride(
+	base: ServiceTierByFamily,
+	override: Readonly<SubagentServiceTierOverride>,
+): ServiceTierByFamily {
+	const tiers = { ...base };
+	for (const family of ["openai", "anthropic", "google"] as const) {
+		const tier = override[family];
+		if (tier === "none") delete tiers[family];
+		else if (isServiceTierForFamily(family, tier)) tiers[family] = tier;
+	}
+	return tiers;
 }
 
 /**

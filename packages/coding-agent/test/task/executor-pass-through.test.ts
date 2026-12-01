@@ -333,6 +333,56 @@ describe("runSubprocess per-agent service-tier overrides", () => {
 		settings ? [cfgTierOpenai.get(settings), cfgTierAnthropic.get(settings), cfgTierGoogle.get(settings)] : [];
 	const scout = (model: string) => ({ ...taskAgent, name: "scout", model: [model] });
 
+	it.each([
+		{
+			label: "enables Ultrafast on a child of an Opus session with no tiers",
+			parentModel: "anthropic/claude-opus-4-6",
+			parentTiers: {},
+			override: { openai: "ultrafast" },
+			exactOverride: undefined,
+			expectedTier: "ultrafast",
+			expectedOverlay: "ultrafast",
+		},
+		{
+			label: "explicitly clears inherited OpenAI priority",
+			parentModel: "openai-codex/gpt-5.6-sol",
+			parentTiers: { openai: "priority" },
+			override: { openai: "none" },
+			exactOverride: undefined,
+			expectedTier: undefined,
+			expectedOverlay: "none",
+		},
+		{
+			label: "keeps the exact-agent override ahead of the session override",
+			parentModel: "openai-codex/gpt-5.6-sol",
+			parentTiers: { openai: "priority" },
+			override: { openai: "none" },
+			exactOverride: "scale",
+			expectedTier: "scale",
+			expectedOverlay: "priority",
+		},
+	] as const)(
+		"$label",
+		async ({ parentModel, parentTiers, override, exactOverride, expectedTier, expectedOverlay }) => {
+			const model = sol();
+			const { result, forwarded } = await spawnWith({
+				agent: scout(selectorOf(model)),
+				id: "subagent-session-service-tier",
+				settings: Settings.isolated({ "tier.subagent": "inherit" }),
+				modelRegistry: fakeModelRegistry(model),
+				parentActiveModelPattern: parentModel,
+				parentServiceTier: parentTiers,
+				subagentServiceTierOverride: override,
+				serviceTierOverride: exactOverride,
+			});
+
+			expect(result.exitCode).toBe(0);
+			expect(childTiers(forwarded)).toEqual(expectedTier === undefined ? {} : { openai: expectedTier });
+			if (!forwarded?.settings) throw new Error("Expected createAgentSession to receive settings");
+			expect(cfgTierOpenai.get(forwarded.settings)).toBe(expectedOverlay);
+		},
+	);
+
 	it("applies the dispatch-resolved override to the effective model selected by task policy", async () => {
 		const { result, forwarded } = await spawnWith({
 			agent: scout(selectorOf(sonnet())),

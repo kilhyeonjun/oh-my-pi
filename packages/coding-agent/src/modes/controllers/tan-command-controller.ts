@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ImageContent, TextContent } from "@oh-my-pi/pi-ai";
 import { logger, prompt, Snowflake, untilAborted } from "@oh-my-pi/pi-utils";
+import { applySubagentServiceTierOverride } from "../../config/service-tier";
 import tanContextSwitchPrompt from "../../prompts/system/tan-context-switch.md" with { type: "text" };
 import tanNamePrompt from "../../prompts/system/tan-name.md" with { type: "text" };
 import { AgentRegistry, MAIN_AGENT_ID } from "../../registry/agent-registry";
@@ -130,6 +131,7 @@ export class TanCommandController {
 		}
 
 		const session = this.ctx.session;
+		if (session.isSessionTransitioning) await session.waitForSessionTransition();
 
 		const model = session.model;
 		if (!model) {
@@ -200,6 +202,11 @@ export class TanCommandController {
 		// artifacts in place — no copy needed.
 		const sessionDir = parentFile.slice(0, -6);
 		const settings = createSubagentSettings(this.ctx.settings);
+		// A tan forks the parent's transcript, so its recorded tiers would win over the overlay.
+		const subagentServiceTierOverride = session.subagentServiceTierOverride;
+		const tanServiceTiers = subagentServiceTierOverride
+			? applySubagentServiceTierOverride(session.serviceTierByFamily, subagentServiceTierOverride)
+			: undefined;
 		const enableLsp = cfgTaskEnableLsp.get(this.ctx.settings) !== false;
 		const agentRegistry = AgentRegistry.global();
 		const label = `/tan ${previewWork(trimmedWork)}`;
@@ -277,6 +284,7 @@ export class TanCommandController {
 								modelRegistry,
 								authStorage: modelRegistry.authStorage,
 								settings,
+								resolveServiceTierByFamily: tanServiceTiers === undefined ? undefined : () => tanServiceTiers,
 								hasUI: false,
 								enableMCP: false,
 								mcpTools: mcpFollower?.proxyTools(),
