@@ -237,6 +237,21 @@ describe("parseRateLimitReason", () => {
 		);
 	});
 
+	it.each([
+		["Your credit balance is too low to access the API.", true],
+		['{"error":{"code":"credit_balance_exhausted","message":"Add funds to continue."}}', true],
+		["Your credit balance is available in billing settings.", false],
+	])("classifies low-credit-balance errors: %s", (message, exhausted) => {
+		expect(isBillingCapUsageLimit(429, message)).toBe(exhausted);
+		expect(parseRateLimitReason(message)).toBe(exhausted ? "QUOTA_EXHAUSTED" : "UNKNOWN");
+		expect(matchesUsageLimitText(message)).toBe(exhausted);
+		expect(isUsageLimitOutcome(undefined, message)).toBe(exhausted);
+	});
+
+	it("does not treat a diagnostic code with a similar prefix as a billing cap", () => {
+		expect(isBillingCapUsageLimit(429, "Unknown diagnostic code: credit_balance_exhausted_warning")).toBe(false);
+	});
+
 	const tooMany = "Too many requests";
 	const freeTierDaily = {
 		quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
