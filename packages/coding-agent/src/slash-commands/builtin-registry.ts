@@ -9,6 +9,7 @@ import {
 	buildDirectoryArgumentCompletions,
 	buildEffortArgumentCompletions,
 	buildEffortInlineHint,
+	buildFastArgumentCompletions,
 	buildLocalFileArgumentCompletions,
 	buildMcpArgumentCompletions,
 	buildModelSelectorCompletions,
@@ -95,6 +96,8 @@ function materializeTuiBuiltinSlashCommand(
 	} else if (subcommands && runtime && cmd.name === "effort") {
 		materialized.getArgumentCompletions = buildEffortArgumentCompletions(runtime);
 		materialized.getInlineHint = buildEffortInlineHint(runtime);
+	} else if (subcommands && cmd.name === "fast") {
+		Object.assign(materialized, buildFastArgumentCompletions(subcommands));
 	} else if (subcommands) {
 		const options = { optional: cmd.subcommandOptional };
 		materialized.getArgumentCompletions = buildArgumentCompletions(subcommands, options);

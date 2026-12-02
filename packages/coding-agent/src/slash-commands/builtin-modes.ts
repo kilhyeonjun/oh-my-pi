@@ -177,7 +177,7 @@ function speedToggle(name: "fast" | "ultrafast", description: string): SlashComm
 						ultra: "Enable Ultrafast",
 						off: "Disable Fast",
 						status: "Show Fast mode status",
-						subagent: ["Set or show per-provider tiers for new subagents", SUBAGENT_FAST_USAGE],
+						subagent: ["Set or show per-provider tiers for new subagents", "<openai|anthropic|google|status>"],
 					}),
 				}
 			: {}),

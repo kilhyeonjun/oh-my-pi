@@ -53,6 +53,79 @@ export function buildArgumentCompletions(
 	};
 }
 
+const FAST_SUBAGENT_PROVIDERS = [
+	{ label: "openai", description: "Set or show the OpenAI subagent tier" },
+	{ label: "anthropic", description: "Set or show the Anthropic subagent tier" },
+	{ label: "google", description: "Set or show the Google subagent tier" },
+	{ label: "status", description: "Show subagent tiers for all providers" },
+];
+
+const FAST_SUBAGENT_OPENAI_ACTIONS = [
+	{ label: "on", description: "Use the priority tier for new subagents" },
+	{ label: "ultra", description: "Use the ultrafast tier for supported OpenAI models" },
+	{ label: "off", description: "Use no fast tier for new subagents" },
+	{ label: "reset", description: "Inherit the default tier for new subagents" },
+	{ label: "status", description: "Show this provider's subagent tier" },
+];
+
+const FAST_SUBAGENT_ACTIONS = FAST_SUBAGENT_OPENAI_ACTIONS.filter(choice => choice.label !== "ultra");
+const FAST_SUBAGENT_OPENAI_ACTION_HINT = `<${FAST_SUBAGENT_OPENAI_ACTIONS.map(choice => choice.label).join("|")}>`;
+const FAST_SUBAGENT_ACTION_HINT = `<${FAST_SUBAGENT_ACTIONS.map(choice => choice.label).join("|")}>`;
+
+/** Use the same `/fast subagent` stage for both suggestions and ghost text. */
+export function buildFastArgumentCompletions(subcommands: SubcommandDef[]): {
+	getArgumentCompletions: (prefix: string) => AutocompleteItem[] | null;
+	getInlineHint: (text: string) => string | null;
+} {
+	const genericCompletions = buildArgumentCompletions(subcommands);
+	const genericHint = buildSubcommandInlineHint(subcommands);
+	const providerHint = subcommands.find(sub => sub.name === "subagent")?.usage;
+
+	function stage(text: string) {
+		const [scope, provider, action, extra] = text.trimStart().split(/\s+/, 4);
+		if (provider === undefined) return undefined; // First word: use the declarative metadata.
+		if (scope?.toLowerCase() !== "subagent" || extra !== undefined) return null;
+		const family = provider.toLowerCase();
+		if (action === undefined) {
+			return { choices: FAST_SUBAGENT_PROVIDERS, prefix: family, base: scope, hint: providerHint };
+		}
+		if (family !== "openai" && family !== "anthropic" && family !== "google") return null;
+		const openai = family === "openai";
+		return {
+			choices: openai ? FAST_SUBAGENT_OPENAI_ACTIONS : FAST_SUBAGENT_ACTIONS,
+			prefix: action.toLowerCase(),
+			base: `${scope} ${provider}`,
+			hint: openai ? FAST_SUBAGENT_OPENAI_ACTION_HINT : FAST_SUBAGENT_ACTION_HINT,
+		};
+	}
+
+	return {
+		getArgumentCompletions(text) {
+			const current = stage(text);
+			if (current === undefined) return genericCompletions(text);
+			if (!current) return null;
+			const { choices, prefix, base, hint } = current;
+			const matches = choices
+				.filter(choice => choice.label.startsWith(prefix))
+				.map(choice => ({
+					...choice,
+					value: `${base} ${choice.label} `,
+					// The open dropdown renders the item's hint instead of getInlineHint.
+					hint: (prefix === "" ? hint : choice.label.slice(prefix.length)) || undefined,
+				}));
+			return matches.length > 0 ? matches : null;
+		},
+		getInlineHint(text) {
+			const current = stage(text);
+			if (current === undefined) return genericHint(text);
+			if (!current) return null;
+			const { choices, prefix, hint } = current;
+			if (prefix === "") return hint ?? null;
+			return choices.find(choice => choice.label.startsWith(prefix))?.label.slice(prefix.length) || null;
+		},
+	};
+}
+
 /**
  * getArgumentCompletions for `/effort <level>`: only the tiers the viewed session's model exposes
  * (the static `subcommands` list is the full ACP vocabulary), so a completion is never rejected.

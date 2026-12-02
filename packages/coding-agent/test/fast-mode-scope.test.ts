@@ -11,12 +11,79 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { executeAcpBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/acp-builtins";
 import { BUILTIN_MODE_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-modes";
+import { BUILTIN_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
 import { parseSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/helpers/parse";
 import type { SlashCommandRuntime, TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { withOfficialAnthropicEndpoint } from "./helpers/anthropic-endpoint";
 
 withOfficialAnthropicEndpoint();
+
+describe("/fast argument completion", () => {
+	const fast = BUILTIN_SLASH_COMMANDS.find(command => command.name === "fast")!;
+	const values = async (prefix: string) =>
+		(await fast.getArgumentCompletions!(prefix))?.map(item => item.value) ?? null;
+
+	it("completes the full argument string for providers and status", async () => {
+		expect(await values("O")).toEqual(["on ", "off "]);
+		expect(await values("subagent ")).toEqual([
+			"subagent openai ",
+			"subagent anthropic ",
+			"subagent google ",
+			"subagent status ",
+		]);
+		expect(await values("SuBaGeNt O")).toEqual(["SuBaGeNt openai "]);
+		expect(await values("subagent  ")).toEqual(await values("subagent "));
+	});
+
+	it("offers Ultrafast only for OpenAI and stops after terminal arguments", async () => {
+		expect(await values("subagent openai ")).toEqual([
+			"subagent openai on ",
+			"subagent openai ultra ",
+			"subagent openai off ",
+			"subagent openai reset ",
+			"subagent openai status ",
+		]);
+		expect(await values("SUBAGENT  OPENAI\tU")).toEqual(["SUBAGENT OPENAI ultra "]);
+		for (const family of ["anthropic", "google"]) {
+			expect(await values(`subagent ${family} `)).toEqual(
+				["on", "off", "reset", "status"].map(action => `subagent ${family} ${action} `),
+			);
+			expect(await values(`subagent ${family} u`)).toBeNull();
+		}
+		for (const prefix of ["subagent openai reset ", "subagent status ", "subagent devin ", "on "]) {
+			expect(await values(prefix)).toBeNull();
+		}
+	});
+
+	it("shows only the usage for the current stage, including with repeated whitespace", async () => {
+		for (const [prefix, hint] of [
+			["subagent ", "<openai|anthropic|google|status>"],
+			["SUBAGENT  ", "<openai|anthropic|google|status>"],
+			["subagent openai ", "<on|ultra|off|reset|status>"],
+			["subagent anthropic ", "<on|off|reset|status>"],
+			["subagent google ", "<on|off|reset|status>"],
+			["subagent o", "penai"],
+			["subagent openai u", "ltra"],
+		] as const) {
+			expect(fast.getInlineHint!(prefix)).toBe(hint);
+			expect((await fast.getArgumentCompletions!(prefix))?.[0]?.hint).toBe(hint);
+		}
+		for (const prefix of [
+			"subagent status",
+			"subagent status ",
+			"subagent openai reset",
+			"subagent openai reset ",
+			"subagent anthropic u",
+			"subagent devin",
+			"subagent devin ",
+			"subagent openai missing",
+		]) {
+			expect(fast.getInlineHint!(prefix)).toBeNull();
+			expect((await fast.getArgumentCompletions!(prefix))?.[0]?.hint).toBeUndefined();
+		}
+	});
+});
 
 describe("/fast targets the current model's service-tier family", () => {
 	let tempDir: TempDir;
